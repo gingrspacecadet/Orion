@@ -3,6 +3,7 @@
 
 #include <stdlib.h>
 #include <assert.h>
+#include <stdint.h>
 
 #if !defined(__GNUC__) && !defined(__clang__)
 #   error This project requires GNU C extensions.
@@ -60,6 +61,13 @@
             da_reserve(_da_push, _da_push_cap);                                 \
         }                                                                       \
         _da_push->data[_da_push->len++] = _da_push_value;                       \
+    } while (0)
+
+#define da_pop(da, valuep)                              \
+    do {                                                \
+        __auto_type _da_pop = (da);                     \
+        __auto_type _da_pop_value = (valuep);           \
+        *_da_pop_value = _da_pop->data[--_da_pop->len]; \
     } while (0)
 
 #define da_init(da) \

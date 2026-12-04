@@ -7,7 +7,7 @@ CODAFLAGS := --target orion
 
 BUILD := build
 
-EXE_TARGETS := emu asm disasm objdump ld
+EXE_TARGETS := emu asm disasm objdump ld mkorionfs
 IMG_TARGETS := boot kernel
 
 .PHONY: all clean run test $(EXE_TARGETS) $(IMG_TARGETS) codac
