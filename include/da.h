@@ -51,10 +51,11 @@
         _da->cap  = 0;              \
     } while (0)
 
-#define da_push(da, value)                                                      \
+// __VA_ARGS__ is the value you wish to push
+#define da_push(da, ...)                                                        \
     do {                                                                        \
         __auto_type _da_push = (da);                                            \
-        __auto_type _da_push_value = (value);                                   \
+        __auto_type _da_push_value = ((typeof(*_da_push->data))__VA_ARGS__);    \
         if (_da_push->len == _da_push->cap) {                                   \
             size_t _da_push_cap =                                               \
                 _da_push->cap ? _da_push->cap * 2 : 16;                         \
@@ -78,6 +79,20 @@
         if (!_da->data) break;                       \
         _da->len = 0;                                \
         _da->cap = 2;                                \
+    } while (0)
+
+// __VA_ARGS__ is the body you wish to execute
+#define da_foreach(item, da, ...)                   \
+    do {                                            \
+        __auto_type _da_foreach = (da);             \
+        for (size_t _da_foreach_i = 0;              \
+            _da_foreach_i < _da_foreach.len;        \
+            _da_foreach_i++) {                      \
+                                                    \
+            __auto_type item =                      \
+                _da_foreach.data[_da_foreach_i];    \
+            __VA_ARGS__                             \
+        }                                           \
     } while (0)
 
 #endif
