@@ -81,18 +81,4 @@
         _da->cap = 2;                                \
     } while (0)
 
-// __VA_ARGS__ is the body you wish to execute
-#define da_foreach(item, da, ...)                   \
-    do {                                            \
-        __auto_type _da_foreach = (da);             \
-        for (size_t _da_foreach_i = 0;              \
-            _da_foreach_i < _da_foreach.len;        \
-            _da_foreach_i++) {                      \
-                                                    \
-            __auto_type item =                      \
-                _da_foreach.data[_da_foreach_i];    \
-            __VA_ARGS__                             \
-        }                                           \
-    } while (0)
-
 #endif

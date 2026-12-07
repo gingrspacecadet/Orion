@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <unistd.h>
 #include <dirent.h>
+#include <fcntl.h>
 #include "da.h"
 
 struct dirent d;
@@ -19,12 +20,16 @@ typedef da_type(ReadyDir) dirs;
 
 // superblock, record table, bitmap, data blocks, backup superblock (last block)
 
+#define OFS_MAGIC   0x4F465300
+#define BLOCK_SIZE  4096
+
 typedef struct {
     uint32_t magic;     // "OFS\0"
     uint32_t version;   // major8 minor8 patch8 null8
-    uint32_t block_count;
+    uint32_t block_cap;
     uint32_t record_cap;
-} Superblock;
+    uint8_t _pad[4080];
+} __attribute__((packed)) Superblock;
 
 typedef enum {
     DIRENT_TYPE_ERROR,
@@ -36,7 +41,8 @@ typedef struct {
     DirentType type;
     uint32_t size;          // In bytes
     uint32_t first_block;   // LBA
-} FileRecord;
+    uint8_t _pad[4];
+} __attribute__((packed)) FileRecord;
 
 typedef struct {
     uint32_t id;            // Index into FileRecord table
@@ -45,11 +51,16 @@ typedef struct {
 
 typedef da_type(Dirent) Directory;
 
+#define ROUND(N, D) ((((N) + (D) - 1) / (D)) * (D))
+
 int main(int argc, char **argv) {
-    if (argc != 2) {
+    if (argc < 2) {
         fprintf(stderr, "Usage: %s dir/\n", argv[0]);
         return 1;
     }
+
+    char cwd[PATH_MAX];
+    getcwd(cwd, PATH_MAX);
 
     da_type(FileRecord) records = {0};
     da_type(uint8_t) data = {0};
@@ -79,7 +90,7 @@ int main(int argc, char **argv) {
                 return 1;
             }
     
-            printf("%s -> %s\n", ent->d_name, resolved);
+            // printf("%s -> %s\n", ent->d_name, resolved);
     
             struct stat st;
             if (stat(resolved, &st) == -1) {
@@ -98,29 +109,86 @@ int main(int argc, char **argv) {
             da_push(&entries, {*ent, st});
         }
 
-        {
-            da_push(&records, (FileRecord){
-                .type = DIRENT_TYPE_DIR,
-                .size = sizeof(Dirent) * entries.len,
-            });
+        da_push(&records, (FileRecord){
+            .type = DIRENT_TYPE_DIR,
+            .size = sizeof(Dirent) * entries.len,
+        });
 
-            da_foreach(entry, entries, {
-                Dirent d = {
-                    .id = records.len,
-                };
-                strcpy(d.name, entry.entry.d_name);
-                
-                da_reserve(&data, data.len + sizeof(Dirent));
-                memcpy(&data.data[data.len], &d, sizeof(Dirent));
-                data.len += sizeof(Dirent);
+        for (size_t i = 0; i < entries.len; i++) {
+            __auto_type entry = entries.data[i];
 
-                if (!S_ISDIR(entry.st.st_mode)) {
-                    FileRecord entry_record = {
-                        .type = DIRENT_TYPE_FILE,
-                        .size = entry.st.st_size,
-                    };
+            Dirent d = {
+                .id = records.len,
+            };
+            strcpy((char *)d.name, entry.entry.d_name);
+            
+            da_reserve(&data, data.len + sizeof(Dirent));
+            memcpy(&data.data[data.len], &d, sizeof(Dirent));
+            data.len += sizeof(Dirent);
+
+            data.len = ROUND(data.len, BLOCK_SIZE);
+
+            if (!S_ISDIR(entry.st.st_mode)) {
+                da_push(&records, (FileRecord){
+                    .type = DIRENT_TYPE_FILE,
+                    .size = entry.st.st_size,
+                    .first_block = data.len,
+                });
+
+                int fd = openat(dirfd(rd.dir), entry.entry.d_name, O_RDONLY);
+                if (fd == -1) {
+                    perror("openat");
+                    return 1;
                 }
-            });
+
+                da_reserve(&data, data.len + ROUND(entry.st.st_size, BLOCK_SIZE));
+                read(fd, &data.data[data.len], entry.st.st_size);
+                data.len += ROUND(entry.st.st_size, BLOCK_SIZE);
+            }
         }
     }
+
+    chdir(cwd);
+    
+    if (argc != 3) return 0;
+    
+    Superblock sb = {
+        .magic = OFS_MAGIC,
+        .version = 0x01000000,
+        .block_cap = ROUND(data.len / BLOCK_SIZE, BLOCK_SIZE),
+        .record_cap = ROUND(records.len, BLOCK_SIZE),
+    };
+
+    FILE *out = fopen(argv[2], "wb");
+    fwrite(&sb, sizeof(Superblock), 1, out);
+    fwrite(records.data, sizeof(FileRecord), records.len, out);
+    
+    // Pad to block boundary
+    uint8_t tmp = 0;
+    uint8_t *tmps = malloc(UINT16_MAX);
+    memset(tmps, tmp, UINT16_MAX);
+    fwrite(tmps, sizeof(uint8_t), (sb.record_cap - records.len) * sizeof(FileRecord), out);
+
+    // Construct the bitmap
+    size_t data_blocks = data.len / BLOCK_SIZE;
+    tmp = 0b11111111;
+    memset(tmps, tmp, UINT16_MAX);
+    fwrite(tmps, sizeof(uint8_t), (data_blocks + 7) / 8, out);
+
+    tmp = (1 << (data_blocks % 8)) - 1;
+    fwrite(&tmp, sizeof(uint8_t), 1, out);
+
+    tmp = 0;
+    memset(tmps, tmp, UINT16_MAX);
+    fwrite(tmps, sizeof(uint8_t), ROUND(data_blocks, BLOCK_SIZE) - data_blocks, out);
+
+    // Write the data
+    fwrite(data.data, sizeof(uint8_t), data.len, out);
+
+    // Write the backup superblock
+    fwrite(&sb, sizeof(Superblock), 1, out);
+
+    fclose(out);
+
+    return 0;
 }
